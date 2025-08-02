@@ -1,0 +1,67 @@
+# ------------------------------------------------------------------
+#  build.yaml  –  declarative pipeline & infra specification
+# ------------------------------------------------------------------
+
+apiVersion: v1               # bump to v2/v3 if you introduce breaking changes
+name: my-app
+projectType: golang          # guides the build stage (go build …)
+
+# ──────────────────────────────
+# Optional variables & secrets
+# ──────────────────────────────
+variables:
+  APP_ENV: production
+  LOG_LEVEL: info
+
+secrets:                     # names resolved from AWS SecretsMgr / 1Password …
+  - POSTGRES_PASSWORD
+  - REDIS_PASSWORD
+
+# ──────────────────────────────
+# 1. Build settings
+# ──────────────────────────────
+build:
+  context: .                 # path to Docker build-context
+  dockerfile: Dockerfile     # override if not `Dockerfile`
+  tags:
+    - latest
+    - "{{ git_sha }}"        # runtime variable your pipeline fills
+
+# ──────────────────────────────
+# 2. Push (container registry)
+# ──────────────────────────────
+push:
+  registry: 123456789012.dkr.ecr.us-east-1.amazonaws.com
+  repository: my-saas-backend
+
+# ──────────────────────────────
+# 3. Extra infrastructure
+# ──────────────────────────────
+infra:
+  databases:
+    - name: app-postgres
+      engine: postgresql
+      version: "15"
+      port: 5432
+      type: container        # ➜ later switch to `managed`
+      size: small            # (only for managed)
+      backups: true
+    - name: app-redis
+      engine: redis
+      version: "7"
+      port: 6379
+      type: container
+
+# ──────────────────────────────
+# 4. Services to deploy
+# ──────────────────────────────
+services:
+  - name: backend-api
+    image: "{{ push.image_uri }}"   # resolved automatically after push
+    containerPort: 8080
+    replicas: 1
+    healthcheck: "/healthz"
+    envFrom:
+      - secret: POSTGRES_PASSWORD
+      - secret: REDIS_PASSWORD
+      - var: APP_ENV
